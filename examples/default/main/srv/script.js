@@ -17,6 +17,12 @@ function defaults(e) {
     }
 }
 
+function escapeHtml(value) {
+	return String(value == null ? "" : value).replace(/[&<>"']/g, function(char) {
+		return {"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[char];
+	});
+}
+
 function reset(e) {
     if (confirm("Do you want to reset the board?") == true) {
 	    fetch(esp_url+"/settings?action=restart");
@@ -66,7 +72,7 @@ function getSettingsForm(){
 						html+=`</select><br>`;
 						break;
 					case "TEXT":
-						html+=`<span class="label-inline">${item.label}</span><input type="text" name="${gr.id}:${item.id}" value="${item.val}" maxlength="${item.len}" style="width:250px"><br>`;
+						html+=`<span class="label-inline">${item.label}</span><input type="text" name="${gr.id}:${item.id}" value="${escapeHtml(item.val)}" maxlength="${Math.max(0, item.len - 1)}" style="width:250px"><br>`;
 						break;
 					case "TIME":
 						let time = String(item.hh).padStart(2,'0')+":"+String(item.mm).padStart(2,'0');
@@ -104,7 +110,7 @@ function getSettingsForm(){
 		const form = document.getElementById('brd-form');
 		form.onsubmit = function(e){
 			e.preventDefault();
-			let data = decodeURIComponent(new URLSearchParams(new FormData(this)));
+			let data = new URLSearchParams(new FormData(this)).toString();
 			fetch(esp_url+"/settings?action=set",
 			{
 				method: "POST",
@@ -115,5 +121,4 @@ function getSettingsForm(){
 		};
 	})
 }
-
 
