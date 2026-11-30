@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <sys/time.h>
 #include <esp_system.h>
@@ -868,6 +869,50 @@ static cJSON *settings_pack_to_json(settings_group_t *settings_pack)
     return js;
 }
 
+static int form_hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static esp_err_t form_url_decode(char *text)
+{
+    char *src = text;
+    char *dst = text;
+
+    while (*src) {
+        if (*src == '+') {
+            *dst++ = ' ';
+            src++;
+        } else if (*src == '%') {
+            if (!src[1] || !src[2])
+                return ESP_ERR_INVALID_ARG;
+
+            int high = form_hex_value(src[1]);
+            int low = form_hex_value(src[2]);
+            if (high < 0 || low < 0)
+                return ESP_ERR_INVALID_ARG;
+
+            char decoded = (char)((high << 4) | low);
+            if (decoded == '\0')
+                return ESP_ERR_INVALID_ARG;
+
+            *dst++ = decoded;
+            src += 3;
+        } else {
+            *dst++ = *src++;
+        }
+    }
+
+    *dst = '\0';
+    return ESP_OK;
+}
+
 static esp_err_t set_req_handle(httpd_req_t *req)
 {
     char *req_data;
@@ -959,6 +1004,12 @@ static esp_err_t set_req_handle(httpd_req_t *req)
                     setting_set_oneof(setting, atoi(value));
                 } break;
                 case SETTING_TYPE_TEXT: {
+                    esp_err_t err = form_url_decode(value);
+                    if (err != ESP_OK) {
+                        ESP_LOGW(TAG, "Invalid URL-encoded text setting");
+                        free(req_data);
+                        return err;
+                    }
                     setting_set_text(setting, value);
                 } break;
 #ifdef CONFIG_SETTINGS_DATETIME_SUPPORT
