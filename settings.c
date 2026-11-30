@@ -2,6 +2,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+<<<<<<< HEAD
+=======
+#include <string.h>
+>>>>>>> 1eeff95
 #include <time.h>
 #include <sys/time.h>
 #include <esp_system.h>
@@ -868,11 +872,53 @@ static cJSON *settings_pack_to_json(settings_group_t *settings_pack)
     return js;
 }
 
+static int form_hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static esp_err_t form_url_decode(char *text)
+{
+    char *src = text;
+    char *dst = text;
+
+    while (*src) {
+        if (*src == '+') {
+            *dst++ = ' ';
+            src++;
+        } else if (*src == '%') {
+            if (!src[1] || !src[2])
+                return ESP_ERR_INVALID_ARG;
+            int high = form_hex_value(src[1]);
+            int low = form_hex_value(src[2]);
+            if (high < 0 || low < 0)
+                return ESP_ERR_INVALID_ARG;
+
+            char decoded = (char)((high << 4) | low);
+            if (decoded == '\0')
+                return ESP_ERR_INVALID_ARG;
+
+            *dst++ = decoded;
+            src += 3;
+        } else {
+            *dst++ = *src++;
+        }
+    }
+
+    *dst = '\0';
+    return ESP_OK;
+}
+
 static esp_err_t set_req_handle(httpd_req_t *req)
 {
     char *req_data;
     char  srch_id[128];
-    char  value[128];
     int   bytes_recv = 0;
     int   rc;
 
@@ -886,8 +932,10 @@ static esp_err_t set_req_handle(httpd_req_t *req)
             if ((rc = httpd_req_recv(req, req_data + bytes_recv, bytes_left)) <= 0) {
                 if (rc == HTTPD_SOCK_ERR_TIMEOUT)
                     continue;
-                else
+                else {
+                    free(req_data);
                     return ESP_FAIL;
+                }
             }
             bytes_recv += rc;
             bytes_left -= rc;
@@ -895,6 +943,7 @@ static esp_err_t set_req_handle(httpd_req_t *req)
 
         for (settings_group_t *gr = settings_pack; gr->label; gr++) {
             for (setting_t *setting = gr->settings; setting->label; setting++) {
+<<<<<<< HEAD
                 sprintf(srch_id, "%s:%s", gr->id, setting->id);
 #ifdef CONFIG_SETTINGS_NET_SUPPORT
                 if (setting->type == SETTING_TYPE_NETIF) {
@@ -976,19 +1025,82 @@ static esp_err_t set_req_handle(httpd_req_t *req)
                     setting_date_t     date;
                     setting_time_t     time;
                     setting_datetime_t combined;
+=======
+                if (setting->type == SETTING_TYPE_BOOL)
+                    setting->boolean.val = false;
+            }
+        }
 
-                    sscanf(value, "%d-%d-%dT%d:%d", &date.year, &date.month, &date.day, &time.hh, &time.mm);
-                    combined.date = date;
-                    combined.time = time;
-                    setting_set_datetime(setting, &combined);
-                } break;
+        char *pair = req_data;
+        while (*pair) {
+            char *next_pair = strchr(pair, '&');
+            if (next_pair)
+                *next_pair = '\0';
+
+            char *value = strchr(pair, '=');
+            if (value) {
+                *value++ = '\0';
+                esp_err_t err = form_url_decode(pair);
+                if (err == ESP_OK)
+                    err = form_url_decode(value);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "Invalid URL-encoded settings form data");
+                    free(req_data);
+                    return err;
+                }
+
+                for (settings_group_t *gr = settings_pack; gr->label; gr++) {
+                    for (setting_t *setting = gr->settings; setting->label; setting++) {
+                        int id_len = snprintf(srch_id, sizeof(srch_id), "%s:%s", gr->id,
+                                              setting->id);
+                        if (id_len < 0 || id_len >= (int)sizeof(srch_id) ||
+                            strcmp(pair, srch_id) != 0)
+                            continue;
+>>>>>>> 1eeff95
+
+                        switch (setting->type) {
+                        case SETTING_TYPE_BOOL:
+                            setting_set_bool(setting, !strcmp("on", value));
+                            break;
+                        case SETTING_TYPE_NUM:
+                            setting_set_num(setting, atoi(value));
+                            break;
+                        case SETTING_TYPE_ONEOF:
+                            setting_set_oneof(setting, atoi(value));
+                            break;
+                        case SETTING_TYPE_TEXT:
+                            setting_set_text(setting, value);
+                            break;
+#ifdef CONFIG_SETTINGS_DATETIME_SUPPORT
+                        case SETTING_TYPE_TIME: {
+                            setting_time_t time;
+                            sscanf(value, "%d:%d", &time.hh, &time.mm);
+                            setting_set_time(setting, &time);
+                        } break;
+                        case SETTING_TYPE_DATE: {
+                            setting_date_t date;
+                            sscanf(value, "%d-%d-%d", &date.year, &date.month, &date.day);
+                            setting_set_date(setting, &date);
+                        } break;
+                        case SETTING_TYPE_DATETIME: {
+                            setting_date_t date;
+                            setting_time_t time;
+                            setting_datetime_t combined;
+
+                            sscanf(value, "%d-%d-%dT%d:%d", &date.year, &date.month,
+                                   &date.day, &time.hh, &time.mm);
+                            combined.date = date;
+                            combined.time = time;
+                            setting_set_datetime(setting, &combined);
+                        } break;
 #endif
 #ifdef CONFIG_SETTINGS_TIMEZONE_SUPPORT
-                case SETTING_TYPE_TIMEZONE: {
-                    setting_set_timezone(setting, value);
-                } break;
+                        case SETTING_TYPE_TIMEZONE:
+                            setting_set_timezone(setting, value);
+                            break;
 #endif
 #ifdef CONFIG_SETTINGS_COLOR_SUPPORT
+<<<<<<< HEAD
                 case SETTING_TYPE_COLOR: {
                     color_t color = { .combined = strtol(value + 1, NULL, 16) };
                     setting_set_color(setting, &color);
@@ -1004,8 +1116,24 @@ static esp_err_t set_req_handle(httpd_req_t *req)
 #endif
                 default:
                     break;
+=======
+                        case SETTING_TYPE_COLOR: {
+                            setting_color_t color = { .combined = strtol(value + 1, NULL, 16) };
+                            setting_set_color(setting, &color);
+                        } break;
+#endif
+                        default:
+                            break;
+                        }
+                        break;
+                    }
+>>>>>>> 1eeff95
                 }
             }
+
+            if (!next_pair)
+                break;
+            pair = next_pair + 1;
         }
         free(req_data);
     }
@@ -1041,7 +1169,12 @@ esp_err_t settings_httpd_handler(httpd_req_t *req)
         if (httpd_req_get_url_query_str(req, url_query, qlen) == ESP_OK) {
             if (httpd_query_key_value(url_query, "action", value, sizeof(value)) == ESP_OK) {
                 if (!strcmp(value, "set")) {
-                    set_req_handle(req);
+                    esp_err_t err = set_req_handle(req);
+                    if (err != ESP_OK) {
+                        free(url_query);
+                        cJSON_Delete(js);
+                        return err;
+                    }
                 } else if (!strcmp(value, "erase")) {
                     settings_pack_set_defaults(settings_pack);
                     settings_nvs_erase(settings_pack);
