@@ -2,10 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-<<<<<<< HEAD
-=======
 #include <string.h>
->>>>>>> 1eeff95
 #include <time.h>
 #include <sys/time.h>
 #include <esp_system.h>
@@ -915,6 +912,58 @@ static esp_err_t form_url_decode(char *text)
     return ESP_OK;
 }
 
+#ifdef CONFIG_SETTINGS_NET_SUPPORT
+static esp_err_t form_url_encode(const char *text, char *encoded, size_t encoded_size)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t index = 0;
+
+    if (!text || !encoded || !encoded_size)
+        return ESP_ERR_INVALID_ARG;
+
+    for (const unsigned char *src = (const unsigned char *)text; *src; src++) {
+        unsigned char c = *src;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '*' || c == '-' || c == '.' || c == '_') {
+            if (index + 1 >= encoded_size)
+                return ESP_ERR_INVALID_SIZE;
+            encoded[index++] = (char)c;
+        } else if (c == ' ') {
+            if (index + 1 >= encoded_size)
+                return ESP_ERR_INVALID_SIZE;
+            encoded[index++] = '+';
+        } else {
+            if (index + 3 >= encoded_size)
+                return ESP_ERR_INVALID_SIZE;
+            encoded[index++] = '%';
+            encoded[index++] = hex[c >> 4];
+            encoded[index++] = hex[c & 0x0F];
+        }
+    }
+
+    encoded[index] = '\0';
+    return ESP_OK;
+}
+
+static esp_err_t form_query_value(const char *req_data, const char *key, char *value,
+                                  size_t value_size)
+{
+    char encoded_key[384];
+    int rc = httpd_query_key_value(req_data, key, value, value_size);
+
+    if (rc == ESP_ERR_NOT_FOUND) {
+        esp_err_t err = form_url_encode(key, encoded_key, sizeof(encoded_key));
+        if (err != ESP_OK)
+            return err;
+        rc = httpd_query_key_value(req_data, encoded_key, value, value_size);
+    }
+    if (rc != ESP_OK)
+        return rc;
+
+    return form_url_decode(value);
+}
+#endif
+
 static esp_err_t set_req_handle(httpd_req_t *req)
 {
     char *req_data;
@@ -943,89 +992,66 @@ static esp_err_t set_req_handle(httpd_req_t *req)
 
         for (settings_group_t *gr = settings_pack; gr->label; gr++) {
             for (setting_t *setting = gr->settings; setting->label; setting++) {
-<<<<<<< HEAD
-                sprintf(srch_id, "%s:%s", gr->id, setting->id);
 #ifdef CONFIG_SETTINGS_NET_SUPPORT
                 if (setting->type == SETTING_TYPE_NETIF) {
                     char         req_key[160];
+                    char         net_value[128];
                     netif_conf_t netif = setting->netif.val;
                     bool         has_value = false;
                     ipaddr_t     ipaddr;
 
+                    int id_len = snprintf(srch_id, sizeof(srch_id), "%s:%s", gr->id,
+                                          setting->id);
+                    if (id_len < 0 || id_len >= (int)sizeof(srch_id)) {
+                        free(req_data);
+                        return ESP_ERR_INVALID_SIZE;
+                    }
+
                     snprintf(req_key, sizeof(req_key), "%s:dhcp", srch_id);
-                    netif.dhcp = httpd_query_key_value(req_data, req_key, value, sizeof(value)) == ESP_OK &&
-                                 !strcmp("on", value);
+                    rc = form_query_value(req_data, req_key, net_value, sizeof(net_value));
+                    if (rc != ESP_OK && rc != ESP_ERR_NOT_FOUND) {
+                        free(req_data);
+                        return rc;
+                    }
+                    netif.dhcp = rc == ESP_OK && !strcmp("on", net_value);
 
                     snprintf(req_key, sizeof(req_key), "%s:ip", srch_id);
-                    if (httpd_query_key_value(req_data, req_key, value, sizeof(value)) == ESP_OK) {
+                    rc = form_query_value(req_data, req_key, net_value, sizeof(net_value));
+                    if (rc == ESP_OK) {
                         has_value = true;
-                        if (setting_ipaddr_from_string(value, &ipaddr))
+                        if (setting_ipaddr_from_string(net_value, &ipaddr))
                             netif.ip = ipaddr;
+                    } else if (rc != ESP_ERR_NOT_FOUND) {
+                        free(req_data);
+                        return rc;
                     }
 
                     snprintf(req_key, sizeof(req_key), "%s:netmask", srch_id);
-                    if (httpd_query_key_value(req_data, req_key, value, sizeof(value)) == ESP_OK) {
+                    rc = form_query_value(req_data, req_key, net_value, sizeof(net_value));
+                    if (rc == ESP_OK) {
                         has_value = true;
-                        if (setting_ipaddr_from_string(value, &ipaddr))
+                        if (setting_ipaddr_from_string(net_value, &ipaddr))
                             netif.netmask = ipaddr;
+                    } else if (rc != ESP_ERR_NOT_FOUND) {
+                        free(req_data);
+                        return rc;
                     }
 
                     snprintf(req_key, sizeof(req_key), "%s:gateway", srch_id);
-                    if (httpd_query_key_value(req_data, req_key, value, sizeof(value)) == ESP_OK) {
+                    rc = form_query_value(req_data, req_key, net_value, sizeof(net_value));
+                    if (rc == ESP_OK) {
                         has_value = true;
-                        if (setting_ipaddr_from_string(value, &ipaddr))
+                        if (setting_ipaddr_from_string(net_value, &ipaddr))
                             netif.gateway = ipaddr;
+                    } else if (rc != ESP_ERR_NOT_FOUND) {
+                        free(req_data);
+                        return rc;
                     }
 
                     if (has_value || netif.dhcp != setting->netif.val.dhcp)
                         setting_set_netif(setting, &netif);
-                    continue;
                 }
 #endif
-                /* Set bool settings to false by default(if false then not in request)*/
-                if (httpd_query_key_value(req_data, srch_id, value, sizeof(value)) != ESP_OK) {
-                    if (setting->type == SETTING_TYPE_BOOL)
-                        setting->boolean.val = false;
-                    continue;
-                }
-
-                switch (setting->type) {
-                case SETTING_TYPE_BOOL: {
-                    setting_set_bool(setting, !strcmp("on", value));
-                } break;
-                case SETTING_TYPE_NUM: {
-                    setting_set_num(setting, atoi(value));
-                } break;
-#ifdef CONFIG_SETTINGS_FLOAT_SUPPORT
-                case SETTING_TYPE_FLOAT: {
-                    char *end;
-                    float parsed_value = strtof(value, &end);
-                    if (end != value && *end == '\0')
-                        setting_set_float(setting, parsed_value);
-                } break;
-#endif
-                case SETTING_TYPE_ONEOF: {
-                    setting_set_oneof(setting, atoi(value));
-                } break;
-                case SETTING_TYPE_TEXT: {
-                    setting_set_text(setting, value);
-                } break;
-#ifdef CONFIG_SETTINGS_DATETIME_SUPPORT
-                case SETTING_TYPE_TIME: {
-                    setting_time_t time;
-                    sscanf(value, "%d:%d", &time.hh, &time.mm);
-                    setting_set_time(setting, &time);
-                } break;
-                case SETTING_TYPE_DATE: {
-                    setting_date_t date;
-                    sscanf(value, "%d-%d-%d", &date.year, &date.month, &date.day);
-                    setting_set_date(setting, &date);
-                } break;
-                case SETTING_TYPE_DATETIME: {
-                    setting_date_t     date;
-                    setting_time_t     time;
-                    setting_datetime_t combined;
-=======
                 if (setting->type == SETTING_TYPE_BOOL)
                     setting->boolean.val = false;
             }
@@ -1056,7 +1082,6 @@ static esp_err_t set_req_handle(httpd_req_t *req)
                         if (id_len < 0 || id_len >= (int)sizeof(srch_id) ||
                             strcmp(pair, srch_id) != 0)
                             continue;
->>>>>>> 1eeff95
 
                         switch (setting->type) {
                         case SETTING_TYPE_BOOL:
@@ -1065,6 +1090,14 @@ static esp_err_t set_req_handle(httpd_req_t *req)
                         case SETTING_TYPE_NUM:
                             setting_set_num(setting, atoi(value));
                             break;
+#ifdef CONFIG_SETTINGS_FLOAT_SUPPORT
+                        case SETTING_TYPE_FLOAT: {
+                            char *end;
+                            float parsed_value = strtof(value, &end);
+                            if (end != value && *end == '\0')
+                                setting_set_float(setting, parsed_value);
+                        } break;
+#endif
                         case SETTING_TYPE_ONEOF:
                             setting_set_oneof(setting, atoi(value));
                             break;
@@ -1100,26 +1133,17 @@ static esp_err_t set_req_handle(httpd_req_t *req)
                             break;
 #endif
 #ifdef CONFIG_SETTINGS_COLOR_SUPPORT
-<<<<<<< HEAD
-                case SETTING_TYPE_COLOR: {
-                    color_t color = { .combined = strtol(value + 1, NULL, 16) };
-                    setting_set_color(setting, &color);
-                } break;
+                        case SETTING_TYPE_COLOR: {
+                            color_t color = { .combined = strtol(value + 1, NULL, 16) };
+                            setting_set_color(setting, &color);
+                        } break;
 #endif
 #ifdef CONFIG_SETTINGS_NET_SUPPORT
-                case SETTING_TYPE_IPADDR: {
-                    ipaddr_t ipaddr;
+                        case SETTING_TYPE_IPADDR: {
+                            ipaddr_t ipaddr;
 
-                    if (setting_ipaddr_from_string(value, &ipaddr))
-                        setting_set_ipaddr(setting, &ipaddr);
-                } break;
-#endif
-                default:
-                    break;
-=======
-                        case SETTING_TYPE_COLOR: {
-                            setting_color_t color = { .combined = strtol(value + 1, NULL, 16) };
-                            setting_set_color(setting, &color);
+                            if (setting_ipaddr_from_string(value, &ipaddr))
+                                setting_set_ipaddr(setting, &ipaddr);
                         } break;
 #endif
                         default:
@@ -1127,7 +1151,6 @@ static esp_err_t set_req_handle(httpd_req_t *req)
                         }
                         break;
                     }
->>>>>>> 1eeff95
                 }
             }
 
